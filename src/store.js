@@ -112,7 +112,7 @@ export class Store {
     }
 
     const node = this.map.get(key);
-    if (!node) return 0;
+    if (!node || this.deleteIfExpired(key)) return 0;
     node.expiresAt = Date.now() + ttlSeconds * 1000;
     return 1;
   }

@@ -364,6 +364,22 @@ describe('Store', () => {
   });
 
   describe('setExpiry', () => {
+    test('returns 0 at the TTL deadline before the key is swept', () => {
+      jest.useFakeTimers({ now: 0 });
+      try {
+        const store = new Store();
+        store.set('key', 'old value', 1);
+        jest.setSystemTime(1000);
+
+        expect(store.setExpiry('key', 60)).toBe(0);
+        expect(store.size()).toBe(0);
+        expect(store.get('key')).toBeNull();
+        expect(store.stats.expiredKeys).toBe(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     test('sets TTL on an existing key, returns 1', () => {
       const store = new Store();
       store.set('key1', 'value1'); // no TTL
