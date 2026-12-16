@@ -35,6 +35,8 @@
 import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import { createCacheServer } from '../src/server.js';
 import { DistriCacheClient } from '../src/client/index.js';
+import net from 'node:net';
+import { once } from 'node:events';
 
 // ─── Test cluster configuration ──────────────────────────────────────
 const TEST_PORTS = [7100, 7101, 7102];
@@ -90,6 +92,33 @@ describe('Integration: 3-node cluster', () => {
   }, 15000);
 
   // ─── PING ─────────────────────────────────────────────────────────
+
+  test('pauses a pipeline on backpressure and resumes in order', async () => {
+    const accepted = once(servers[0].server, 'connection');
+    const socket = net.connect(TEST_PORTS[0], '127.0.0.1');
+    const [peer] = await accepted;
+    const write = peer.write.bind(peer);
+    peer.write = reply => {
+      peer.write = write;
+      write(reply);
+      return false;
+    };
+    try {
+      socket.write('PING\r\nSET piped done\r\nGET piped\r\n');
+      const [first] = await once(socket, 'data');
+      expect(first.toString()).toBe('+PONG\r\n');
+      expect(peer.isPaused()).toBe(true);
+      expect(servers[0].store.has('piped')).toBe(false);
+      const remaining = [];
+      socket.on('data', chunk => remaining.push(chunk));
+      peer.emit('drain');
+      socket.end();
+      await once(socket, 'end');
+      expect(Buffer.concat(remaining).toString()).toBe('+OK\r\n$4\r\ndone\r\n');
+    } finally {
+      socket.destroy();
+    }
+  });
 
   test('PING returns PONG from each node', async () => {
     for (const node of TEST_NODES) {

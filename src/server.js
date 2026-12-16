@@ -127,18 +127,25 @@ export function createCacheServer(options = {}) {
         return;
       }
 
-      for (const { command, args } of commands) {
-        log.debug(`${command} ${args.join(' ')}`);
-        totalCommands++;
-
-        const handler = COMMANDS[command];
-        if (!handler) {
-          socket.write(errorString(`unknown command '${command}'`));
-          continue;
+      let next = 0;
+      function writeReplies() {
+        while (next < commands.length) {
+          const { command, args } = commands[next++];
+          log.debug(`${command} ${args.join(' ')}`);
+          totalCommands++;
+          const handler = COMMANDS[command];
+          const reply = handler
+            ? handler(args, store, ctx)
+            : errorString(`unknown command '${command}'`);
+          if (!socket.write(reply)) {
+            socket.pause();
+            socket.once('drain', writeReplies);
+            return;
+          }
         }
-
-        socket.write(handler(args, store, ctx));
+        if (socket.isPaused()) socket.resume();
       }
+      writeReplies();
     });
 
     socket.on('error', (err) => {
