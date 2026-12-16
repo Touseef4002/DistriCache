@@ -44,6 +44,7 @@ export class DistriCacheClient {
     this.ring = new ConsistentHashRing(nodes, options.virtualNodes);
     this.pool = new ConnectionPool(options);
     this.nodes = [...nodes];
+    this.failoverWrites = new Map();
     this.healthChecker = null;
 
     if (options.healthCheck !== false) {
@@ -51,10 +52,56 @@ export class DistriCacheClient {
         pingInterval: options.pingInterval,
         pingTimeout: options.pingTimeout,
         failureThreshold: options.failureThreshold,
+        beforeRejoin: node => this._invalidateOwner(node),
         onStateChange: options.onStateChange,
       });
       this.healthChecker.start();
     }
+  }
+
+  async _invalidateOwner(owner) {
+    const writes = this.failoverWrites.get(owner);
+    if (!writes) return;
+    for (const key of writes.keys()) {
+      if (!this.failoverWrites.has(owner)) return;
+      parseResponse(await this.pool.send(owner, `DEL ${encodeToken(key)}\r\n`));
+      writes.delete(key);
+    }
+    this.failoverWrites.delete(owner);
+  }
+
+  async _sendKey(command, key, suffix = '') {
+    const node = this.ring.getNode(key);
+    if (!node) throw new Error('No nodes available');
+    const request = `${command} ${encodeToken(key)}${suffix}\r\n`;
+    const pending = this.failoverWrites.get(node);
+    if (pending?.has(key)) {
+      // A caller can also restore ring membership manually.
+      parseResponse(await this.pool.send(node, `DEL ${encodeToken(key)}\r\n`));
+      pending.delete(key);
+    }
+    if (this.ring.getNodeCount() < this.nodes.length) {
+      this.fullRing ??= new ConsistentHashRing(this.nodes, this.ring.virtualNodesPerPhysical);
+      const owner = this.fullRing.getNode(key);
+      if (node !== owner) {
+        let writes = this.failoverWrites.get(owner);
+        // A fallback may still hold data from an earlier outage.
+        if (command === 'GET' && writes?.get(key)?.node !== node) return null;
+        if (command !== 'GET') {
+          if (!writes) {
+            writes = new Map();
+            this.failoverWrites.set(owner, writes);
+          }
+          // Reserve invalidation before sending, even if the reply is lost.
+          const change = { node: null };
+          writes.set(key, change);
+          const result = parseResponse(await this.pool.send(node, request));
+          if (command === 'SET') change.node = node;
+          return result;
+        }
+      }
+    }
+    return parseResponse(await this.pool.send(node, request));
   }
 
   /**
@@ -64,14 +111,9 @@ export class DistriCacheClient {
    * @returns {Promise<string>}
    */
   async set(key, value, ttlSeconds) {
-    const node = this.ring.getNode(key);
-    if (!node) throw new Error('No nodes available');
-
-    let command = `SET ${encodeToken(key)} ${encodeToken(value)}`;
-    if (ttlSeconds != null) command += ` EX ${ttlSeconds}`;
-    command += '\r\n';
-
-    return parseResponse(await this.pool.send(node, command));
+    let suffix = ` ${encodeToken(value)}`;
+    if (ttlSeconds != null) suffix += ` EX ${ttlSeconds}`;
+    return this._sendKey('SET', key, suffix);
   }
 
   /**
@@ -79,9 +121,7 @@ export class DistriCacheClient {
    * @returns {Promise<string|null>}
    */
   async get(key) {
-    const node = this.ring.getNode(key);
-    if (!node) throw new Error('No nodes available');
-    return parseResponse(await this.pool.send(node, `GET ${encodeToken(key)}\r\n`));
+    return this._sendKey('GET', key);
   }
 
   /**
@@ -89,9 +129,7 @@ export class DistriCacheClient {
    * @returns {Promise<number>}
    */
   async del(key) {
-    const node = this.ring.getNode(key);
-    if (!node) throw new Error('No nodes available');
-    return parseResponse(await this.pool.send(node, `DEL ${encodeToken(key)}\r\n`));
+    return this._sendKey('DEL', key);
   }
 
   /**
@@ -115,6 +153,7 @@ export class DistriCacheClient {
 
   async close() {
     this.healthChecker?.stop();
+    this.failoverWrites.clear();
     await this.pool.close();
   }
 }

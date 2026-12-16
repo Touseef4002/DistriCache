@@ -284,7 +284,9 @@ The client uses a **3-state health checker** that monitors each node via periodi
      └───────────────────────────────┘     (re-added to ring)
 ```
 
-When a node is marked **DOWN**, it's removed from the hash ring. Its keys remap clockwise to the next healthy node — cache misses for those keys, but the cluster stays available. When the node recovers, it's automatically re-added.
+When a node goes **DOWN**, its keys remap clockwise. The client treats fallback reads as misses until it writes the key during that outage. Before restoring the owner, the client deletes keys it changed during failover. A failed cleanup keeps the node out of rotation until a later probe succeeds. The application can refill misses from its source of truth.
+
+Each client tracks one record per changed key until recovery. This policy depends on the writing client staying alive through recovery. Independent clients can still have different views of node health and cached data.
 
 ---
 

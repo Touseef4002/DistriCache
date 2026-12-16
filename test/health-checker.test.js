@@ -24,6 +24,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from '@jest/globals';
 import net from 'node:net';
 import { createCacheServer } from '../src/server.js';
+import { DistriCacheClient } from '../src/client/index.js';
 import { HealthChecker, NodeState } from '../src/client/health-checker.js';
 import { ConsistentHashRing } from '../src/client/hash-ring.js';
 
@@ -118,6 +119,57 @@ describe('HealthChecker — unit (no servers)', () => {
       expect(checker.getNodeStatus(node)).toBe(NodeState.SUSPECT);
     } finally {
       await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  test('invalidates changed keys before rejoining a node that retained its data', async () => {
+    const owner = createCacheServer({ port: 0, logLevel: 'error' });
+    const fallback = createCacheServer({ port: 0, logLevel: 'error' });
+    await owner.start();
+    await fallback.start();
+    const port = owner.server.address().port;
+    const address = '127.0.0.1:' + port;
+    const nodes = [address, '127.0.0.1:' + fallback.server.address().port];
+    const ring = new ConsistentHashRing(nodes);
+    const keys = [];
+    for (let i = 0; keys.length < 3; i++) {
+      const key = 'sample ' + i;
+      if (ring.getNode(key) === address) keys.push(key);
+    }
+    for (const key of keys) owner.store.set(key, 'old');
+    await new Promise(resolve => owner.server.close(resolve));
+    const client = new DistriCacheClient(nodes, { pingInterval: 50, failureThreshold: 1 });
+    try {
+      await waitForCondition(() => client.getNodeStatus(address) === NodeState.DOWN, 'owner down');
+      await client.set(keys[0], 'new');
+      await client.del(keys[1]);
+      expect(await client.get(keys[0])).toBe('new');
+      await new Promise(resolve => owner.server.listen(port, resolve));
+      await waitForCondition(() => client.getNodeStatus(address) === NodeState.HEALTHY, 'owner restored');
+      expect(await client.get(keys[0])).toBeNull();
+      expect(await client.get(keys[1])).toBeNull();
+      expect(await client.get(keys[2])).toBe('old');
+    } finally {
+      await client.close();
+      await Promise.all([owner.close(), fallback.close()]);
+    }
+  });
+
+  test('keeps the owner offline when recovery cleanup fails', async () => {
+    const server = createCacheServer({ port: 0, logLevel: 'error' });
+    await server.start();
+    const node = '127.0.0.1:' + server.server.address().port;
+    const ring = new ConsistentHashRing([]);
+    const checker = new HealthChecker([node], ring, {
+      beforeRejoin: async () => { throw new Error('cleanup failed'); },
+    });
+    checker.nodeStates.get(node).state = NodeState.DOWN;
+    try {
+      await checker._checkNode(node);
+      expect(checker.getNodeStatus(node)).toBe(NodeState.DOWN);
+      expect(ring.getNodeCount()).toBe(0);
+    } finally {
+      await server.close();
     }
   });
 

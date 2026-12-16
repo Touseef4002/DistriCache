@@ -54,7 +54,7 @@ export class HealthChecker {
   /**
    * @param {string[]} nodes
    * @param {import('./hash-ring.js').ConsistentHashRing} ring
-   * @param {{ pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function }} [options]
+   * @param {{ pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function, beforeRejoin?: Function }} [options]
    */
   constructor(nodes, ring, options = {}) {
     this.ring = ring;
@@ -62,6 +62,7 @@ export class HealthChecker {
     this.pingTimeout = options.pingTimeout ?? 1000;
     this.failureThreshold = options.failureThreshold ?? 3;
     this.onStateChange = options.onStateChange || null;
+    this.beforeRejoin = options.beforeRejoin;
 
     /** @type {Map<string, { state: string, consecutiveFailures: number }>} */
     this.nodeStates = new Map();
@@ -121,6 +122,14 @@ export class HealthChecker {
       const success = await pingNode(host, port, this.pingTimeout);
       const oldState = entry.state;
 
+      if (success && oldState === NodeState.DOWN && this.beforeRejoin) {
+        try {
+          await this.beforeRejoin(nodeAddress);
+        } catch {
+          // Retry invalidation on the next probe while the node stays off the ring.
+          return;
+        }
+      }
       if (success) {
         entry.consecutiveFailures = 0;
 
