@@ -83,7 +83,7 @@ export class Store {
    */
   del(key) {
     const node = this.map.get(key);
-    if (!node) return 0;
+    if (!node || this.deleteIfExpired(key)) return 0;
 
     this.map.delete(key);
     this.list.remove(node);
@@ -93,7 +93,7 @@ export class Store {
 
   /** @param {string} key */
   has(key) {
-    return this.map.has(key);
+    return this.map.has(key) && !this.deleteIfExpired(key);
   }
 
   /** @returns {number} */

@@ -122,10 +122,10 @@ describe('Sweeper', () => {
     // Fast-forward
     Date.now = () => realNow() + 2000;
 
-    // Key should still be there (sweeper was stopped before it could sweep)
-    // Note: the key IS expired, but without a sweep or a GET (lazy expiry),
-    // it remains in the store
-    expect(store.has('a')).toBe(true);
+    // Inspect physical occupancy before a lookup triggers lazy expiration.
+    expect(store.size()).toBe(1);
+    expect(store.has('a')).toBe(false);
+    expect(store.size()).toBe(0);
   });
 
   test('multiple sweeps progressively clean expired keys', () => {
