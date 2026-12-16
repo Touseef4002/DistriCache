@@ -43,6 +43,22 @@ const TEST_NODES = TEST_PORTS.map(port => `localhost:${port}`);
 let servers = [];
 let client;
 
+test('shutdown completes with a persistent client still connected', async () => {
+  const server = createCacheServer({ port: 0, logLevel: 'error' });
+  await server.start();
+  const connected = new DistriCacheClient(['127.0.0.1:' + server.server.address().port], { healthCheck: false });
+  try {
+    expect(await connected.ping()).toBe('PONG');
+    const closing = server.close();
+    expect(server.close()).toBe(closing);
+    await closing;
+    expect(server.server.listening).toBe(false);
+  } finally {
+    await connected.close();
+    await server.close();
+  }
+});
+
 describe('Integration: 3-node cluster', () => {
   // ─── Setup: start 3 servers + create client ──────────────────────
   beforeAll(async () => {

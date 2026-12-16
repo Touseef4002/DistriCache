@@ -99,21 +99,22 @@ export function createCacheServer(options = {}) {
   const store = new Store({ maxEntries: options.maxEntries });
   const startTime = Date.now();
 
-  let activeConnections = 0;
+  const sockets = new Set();
+  let closing;
   let totalCommands = 0;
 
   const ctx = {
     nodeId,
     port,
     startTime,
-    get activeConnections() { return activeConnections; },
+    get activeConnections() { return sockets.size; },
     get totalCommands() { return totalCommands; },
   };
 
   const server = net.createServer((socket) => {
     const remoteAddr = `${socket.remoteAddress}:${socket.remotePort}`;
     log.info(`client connected: ${remoteAddr}`);
-    activeConnections++;
+    sockets.add(socket);
 
     const parser = createParser();
 
@@ -149,7 +150,7 @@ export function createCacheServer(options = {}) {
     });
 
     socket.on('close', () => {
-      activeConnections--;
+      sockets.delete(socket);
       log.info(`client disconnected: ${remoteAddr}`);
     });
   });
@@ -173,14 +174,20 @@ export function createCacheServer(options = {}) {
     },
 
     close() {
-      return new Promise((resolve) => {
+      if (closing) return closing;
+      closing = new Promise((resolve) => {
         sweeper.stop();
+        // Allow pending replies to drain, then release persistent connections.
+        const deadline = setTimeout(() => {
+          for (const socket of sockets) socket.destroy();
+        }, 1000);
         server.close(() => {
+          clearTimeout(deadline);
           log.info('server closed');
           resolve();
         });
-        server.unref();
       });
+      return closing;
     },
   };
 }
