@@ -1,6 +1,7 @@
 import { ConsistentHashRing } from './hash-ring.js';
 import { ConnectionPool } from './connection-pool.js';
 import { HealthChecker } from './health-checker.js';
+import { parsePositiveInteger } from '../positive-integer.js';
 
 /**
  * @param {string} raw
@@ -86,7 +87,9 @@ export class DistriCacheClient {
       if (node !== owner) {
         let writes = this.failoverWrites.get(owner);
         // A fallback may still hold data from an earlier outage.
-        if (command === 'GET' && writes?.get(key)?.node !== node) return null;
+        const current = writes?.get(key)?.node === node;
+        if (command === 'GET' && !current) return null;
+        if (command === 'EXPIRE' && !current) return 0;
         if (command !== 'GET') {
           if (!writes) {
             writes = new Map();
@@ -96,7 +99,7 @@ export class DistriCacheClient {
           const change = { node: null };
           writes.set(key, change);
           const result = parseResponse(await this.pool.send(node, request));
-          if (command === 'SET') change.node = node;
+          if (command === 'SET' || (command === 'EXPIRE' && result === 1)) change.node = node;
           return result;
         }
       }
@@ -130,6 +133,18 @@ export class DistriCacheClient {
    */
   async del(key) {
     return this._sendKey('DEL', key);
+  }
+
+  /** @param {string} key @param {number} seconds @returns {Promise<number>} */
+  async expire(key, seconds) {
+    const ttl = parsePositiveInteger(seconds);
+    if (ttl === null) throw new RangeError('seconds must be a positive safe integer');
+    return this._sendKey('EXPIRE', key, ` ${ttl}`);
+  }
+
+  /** @param {string} [nodeAddress] @returns {Promise<string>} */
+  async info(nodeAddress = this.nodes[0]) {
+    return parseResponse(await this.pool.send(nodeAddress, 'INFO\r\n'));
   }
 
   /**

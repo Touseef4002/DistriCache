@@ -267,10 +267,7 @@ describe('Integration: 3-node cluster', () => {
   test('EXPIRE sets TTL on an existing key', async () => {
     await client.set('expire-test', 'will-expire');
 
-    // EXPIRE should return 1 (key exists)
-    const node = client.ring.getNode('expire-test');
-    const raw = await client.pool.send(node, 'EXPIRE expire-test 1\r\n');
-    expect(raw).toBe(':1\r\n');
+    expect(await client.expire('expire-test', 1)).toBe(1);
 
     // Key should still exist immediately
     expect(await client.get('expire-test')).toBe('will-expire');
@@ -283,27 +280,17 @@ describe('Integration: 3-node cluster', () => {
   }, 10000);
 
   test('EXPIRE on non-existent key returns 0', async () => {
-    const node = client.ring.getNode('no-such-key');
-    const raw = await client.pool.send(node, 'EXPIRE no-such-key 60\r\n');
-    expect(raw).toBe(':0\r\n');
+    expect(await client.expire('no-such-key', 60)).toBe(0);
+    await expect(client.expire('bad ttl', 0)).rejects.toThrow(RangeError);
   });
 
   // ─── INFO ──────────────────────────────────────────────────────────
 
   test('INFO returns server stats as bulk string', async () => {
-    // Send INFO directly to the first node
-    const node = TEST_NODES[0];
-    const raw = await client.pool.send(node, 'INFO\r\n');
-
-    // Response should be a bulk string: $<len>\r\n<data>\r\n
-    expect(raw[0]).toBe('$');
-
-    // Parse the bulk string
-    const headerEnd = raw.indexOf('\r\n');
-    const length = parseInt(raw.slice(1, headerEnd), 10);
-    expect(length).toBeGreaterThan(0);
-
-    const body = raw.slice(headerEnd + 2, headerEnd + 2 + length);
+    expect(await client.info()).toContain('node_id: test-node-0');
+    const body = await client.info(TEST_NODES[1]);
+    expect(body).toContain('node_id: test-node-1');
+    expect(body).toContain('hit_ratio:');
 
     // Verify expected sections and fields
     expect(body).toContain('# Server');

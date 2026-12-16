@@ -236,6 +236,8 @@ const client = new DistriCacheClient([
 // Basic operations
 await client.set('user:42', 'alice');           // → 'OK'
 await client.get('user:42');                    // → 'alice'
+await client.expire('user:42', 60);             // → 1 if present, 0 if absent
+await client.info('localhost:7001');            // Node stats as text, including hit_ratio (0–1)
 await client.set('session:abc', 'data', 300);   // TTL: 5 minutes
 await client.del('user:42');                    // → 1
 await client.ping('localhost:7000');             // → 'PONG'
