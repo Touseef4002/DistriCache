@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createCacheServer } from '../src/server.js';
 import { DistriCacheClient } from '../src/client/index.js';
 
@@ -32,11 +33,16 @@ async function runBenchmark(client, ops) {
   const setElapsed = process.hrtime.bigint() - setStart;
 
   const getLatencies = new Array(ops);
+  let hits = 0;
   const getStart = process.hrtime.bigint();
   for (let i = 0; i < ops; i++) {
     const t = process.hrtime.bigint();
-    await client.get(`bench:${i}`);
+    const value = await client.get(`bench:${i}`);
     getLatencies[i] = process.hrtime.bigint() - t;
+    if (value !== null) {
+      assert.equal(value, VALUE);
+      hits++;
+    }
   }
   const getElapsed = process.hrtime.bigint() - getStart;
 
@@ -51,7 +57,10 @@ async function runBenchmark(client, ops) {
     p99: percentile(latencies, 0.99),
   });
 
-  return { set: stats(setLatencies, setElapsed), get: stats(getLatencies, getElapsed) };
+  return {
+    set: stats(setLatencies, setElapsed),
+    get: { ...stats(getLatencies, getElapsed), hits, misses: ops - hits },
+  };
 }
 
 function printResults(label, results) {
@@ -61,6 +70,9 @@ function printResults(label, results) {
     const r = results[op];
     console.log(`  ${op.toUpperCase()}:`);
     console.log(`    Throughput:  ${formatNumber(r.throughput)} ops/sec`);
+    if (op === 'get') {
+      console.log(`    Results:     ${formatNumber(r.hits)} hits, ${formatNumber(r.misses)} misses`);
+    }
     console.log(`    Latency:     p50=${formatNs(r.p50)}  p95=${formatNs(r.p95)}  p99=${formatNs(r.p99)}`);
     console.log('');
   }
