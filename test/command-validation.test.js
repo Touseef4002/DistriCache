@@ -34,6 +34,16 @@ describe('positive integer validation', () => {
 });
 
 describe('command argument validation', () => {
+  test('INFO reports the fraction of GET requests that hit', () => {
+    const store = new Store();
+    const info = () => COMMANDS.INFO([], store, { startTime: Date.now() }).toString();
+    expect(info()).toContain('hit_ratio: 0\r\n');
+    store.set('key', '');
+    store.get('key');
+    store.get('missing');
+    expect(info()).toContain('hits: 1\r\nmisses: 1\r\nhit_ratio: 0.5\r\n');
+  });
+
   test('SET rejects unsupported options, trailing arguments, and partial TTLs', () => {
     const store = new Store();
     for (const args of [

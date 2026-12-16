@@ -67,6 +67,8 @@ const COMMANDS = {
   INFO(args, store, ctx) {
     if (args.length !== 0) return errorString('wrong number of arguments for INFO');
     const uptimeSeconds = Math.floor((Date.now() - ctx.startTime) / 1000);
+    const { hits, misses } = store.stats;
+    const reads = hits + misses;
     const body = [
       '# Server',
       `node_id: ${ctx.nodeId}`,
@@ -75,6 +77,9 @@ const COMMANDS = {
       '',
       '# Stats',
       `keys: ${store.size()}`,
+      `hits: ${hits}`,
+      `misses: ${misses}`,
+      `hit_ratio: ${reads ? hits / reads : 0}`,
       `expired_keys: ${store.stats.expiredKeys}`,
       `evicted_keys: ${store.stats.evictions}`,
       `total_commands: ${ctx.totalCommands}`,
