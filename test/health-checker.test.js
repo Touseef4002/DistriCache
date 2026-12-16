@@ -70,33 +70,24 @@ function waitForCondition(predicate, description, timeoutMs = 5000, intervalMs =
 
 describe('HealthChecker — unit (no servers)', () => {
   test('does not overlap probes for the same node', async () => {
-    let active = 0;
-    let maxActive = 0;
+    let probes = 0;
     const server = net.createServer(socket => {
-      active++;
-      maxActive = Math.max(maxActive, active);
-      let responseTimer;
-      socket.once('close', () => {
-        active--;
-        clearTimeout(responseTimer);
-      });
       socket.once('data', () => {
-        responseTimer = setTimeout(() => socket.end('+PONG\r\n'), 50);
+        probes++;
+        socket.end('+PONG\r\n');
       });
     });
     const port = await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
     const node = `127.0.0.1:${port}`;
-    const checker = new HealthChecker([node], new ConsistentHashRing([node]), {
-      pingInterval: 5,
-      pingTimeout: 500,
-    });
-
-    checker.start();
-    await new Promise(resolve => setTimeout(resolve, 140));
-    checker.stop();
-    await new Promise(resolve => server.close(resolve));
-
-    expect(maxActive).toBe(1);
+    const checker = new HealthChecker([node], new ConsistentHashRing([node]));
+    try {
+      await Promise.all([checker._checkNode(node), checker._checkNode(node)]);
+      expect(probes).toBe(1);
+      await checker._checkNode(node);
+      expect(probes).toBe(2);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 
   test('waits for a complete PONG and rejects a truncated reply', async () => {
