@@ -13,6 +13,7 @@ describe('positive integer validation', () => {
   });
 
   test('rejects invalid cache capacity and direct TTL values', () => {
+    expect(() => new Store({ maxBytes: 0 })).toThrow(RangeError);
     expect(() => new Store({ maxEntries: '10abc' })).toThrow(RangeError);
     expect(() => new Store({ maxEntries: 0 })).toThrow(RangeError);
 
@@ -34,6 +35,13 @@ describe('positive integer validation', () => {
 });
 
 describe('command argument validation', () => {
+  test('rejects oversized SET commands without evicting live keys', () => {
+    const store = new Store({ maxBytes: 4 });
+    expect(COMMANDS.SET(['k', 'abc'], store)).toBe('+OK\r\n');
+    expect(COMMANDS.SET(['k', 'abcd'], store)).toMatch(/^-ERR .*MAX_BYTES/);
+    expect(store.get('k')).toBe('abc');
+  });
+
   test('INFO reports the fraction of GET requests that hit', () => {
     const store = new Store();
     const info = () => COMMANDS.INFO([], store, { startTime: Date.now() }).toString();

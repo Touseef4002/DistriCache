@@ -38,7 +38,12 @@ const COMMANDS = {
       }
     }
 
-    store.set(key, value, ttlSeconds);
+    try {
+      store.set(key, value, ttlSeconds);
+    } catch (err) {
+      if (err instanceof RangeError) return errorString(err.message);
+      throw err;
+    }
     return simpleString('OK');
   },
 
@@ -87,6 +92,8 @@ const COMMANDS = {
       '',
       '# Memory',
       `max_entries: ${store.maxEntries}`,
+      `used_bytes: ${store.usedBytes}`,
+      `max_bytes: ${store.maxBytes === Infinity ? 'unlimited' : store.maxBytes}`,
     ].join('\r\n');
 
     return bulkString(body);
@@ -94,14 +101,14 @@ const COMMANDS = {
 };
 
 /**
- * @param {{ port?: number, nodeId?: string, maxEntries?: number, logLevel?: string }} [options]
+ * @param {{ port?: number, nodeId?: string, maxEntries?: number, maxBytes?: number, logLevel?: string }} [options]
  * @returns {{ start: () => Promise<void>, close: () => Promise<void>, store: Store, server: net.Server }}
  */
 export function createCacheServer(options = {}) {
   const port = options.port ?? (parseInt(process.env.PORT, 10) || 7000);
   const nodeId = options.nodeId ?? process.env.NODE_ID ?? `node-${port}`;
   const log = createLogger({ nodeId, level: options.logLevel });
-  const store = new Store({ maxEntries: options.maxEntries });
+  const store = new Store({ maxEntries: options.maxEntries, maxBytes: options.maxBytes });
   const startTime = Date.now();
 
   const sockets = new Set();

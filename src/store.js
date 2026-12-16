@@ -2,13 +2,17 @@ import { Node, DoublyLinkedList } from './lru.js';
 import { parsePositiveInteger } from './positive-integer.js';
 
 export class Store {
-  /** @param {{ maxEntries?: number }} [options] */
+  /** @param {{ maxEntries?: number, maxBytes?: number }} [options] */
   constructor(options = {}) {
     const configuredMaxEntries = options.maxEntries ?? (process.env.MAX_ENTRIES || 10000);
     this.maxEntries = parsePositiveInteger(configuredMaxEntries);
     if (this.maxEntries === null) {
       throw new RangeError('maxEntries must be a positive safe integer');
     }
+    const budget = options.maxBytes ?? process.env.MAX_BYTES;
+    this.maxBytes = budget === undefined ? Infinity : parsePositiveInteger(budget);
+    if (this.maxBytes === null) throw new RangeError('maxBytes must be a positive safe integer');
+    this.usedBytes = 0;
 
     /** @type {Map<string, Node>} */
     this.map = new Map();
@@ -36,10 +40,7 @@ export class Store {
       return null;
     }
 
-    if (node.expiresAt !== null && node.expiresAt <= Date.now()) {
-      this.map.delete(key);
-      this.list.remove(node);
-      this.stats.expiredKeys++;
+    if (node.expiresAt !== null && this.deleteIfExpired(key)) {
       this.stats.misses++;
       return null;
     }
@@ -59,21 +60,26 @@ export class Store {
       throw new RangeError('ttlSeconds must be a positive safe integer');
     }
 
-    const existing = this.map.get(key);
+    const bytes = Buffer.byteLength(key) + Buffer.byteLength(value);
+    if (bytes > this.maxBytes) throw new RangeError('entry exceeds MAX_BYTES');
 
-    if (existing) {
-      existing.value = value;
-      existing.expiresAt = ttlSeconds !== null ? Date.now() + ttlSeconds * 1000 : null;
-      this.list.moveToFront(existing);
+    let node = this.map.get(key);
+    if (node) {
+      this.usedBytes -= node.bytes;
+      node.value = value;
+      this.list.moveToFront(node);
     } else {
-      if (this.map.size >= this.maxEntries) this._evict();
-
-      const node = new Node(key, value);
-      node.expiresAt = ttlSeconds !== null ? Date.now() + ttlSeconds * 1000 : null;
+      node = new Node(key, value);
       this.map.set(key, node);
       this.list.addToFront(node);
     }
-
+    node.expiresAt = ttlSeconds !== null ? Date.now() + ttlSeconds * 1000 : null;
+    node.bytes = bytes;
+    this.usedBytes += bytes;
+    while (this.map.size > this.maxEntries || this.usedBytes > this.maxBytes) {
+      this._remove(this.list.peekLast());
+      this.stats.evictions++;
+    }
     this.stats.totalSets++;
   }
 
@@ -85,8 +91,7 @@ export class Store {
     const node = this.map.get(key);
     if (!node || this.deleteIfExpired(key)) return 0;
 
-    this.map.delete(key);
-    this.list.remove(node);
+    this._remove(node);
     this.stats.totalDels++;
     return 1;
   }
@@ -125,8 +130,7 @@ export class Store {
     const node = this.map.get(key);
     if (!node || node.expiresAt === null || node.expiresAt > Date.now()) return false;
 
-    this.map.delete(key);
-    this.list.remove(node);
+    this._remove(node);
     this.stats.expiredKeys++;
     return true;
   }
@@ -137,11 +141,9 @@ export class Store {
   }
 
   /** @private */
-  _evict() {
-    const evicted = this.list.removeLast();
-    if (evicted) {
-      this.map.delete(evicted.key);
-      this.stats.evictions++;
-    }
+  _remove(node) {
+    this.map.delete(node.key);
+    this.list.remove(node);
+    this.usedBytes -= node.bytes;
   }
 }

@@ -88,7 +88,7 @@ The classic interview data structure: a **HashMap** for constant-time key lookup
 | Operation | Time | What happens |
 |---|---|---|
 | `GET key` | O(1) | HashMap lookup → move node to front → return value |
-| `SET key value` | O(1) | Insert/update → move to front → evict from tail if at capacity |
+| `SET key value` | O(bytes + evictions) | Measure the entry, promote it, and evict from the tail until both limits hold |
 | `DEL key` | O(1) | HashMap delete → unlink node from list |
 | Evict LRU | O(1) | Remove node before tail sentinel → delete from HashMap |
 
@@ -203,7 +203,7 @@ docker-compose down
 
 ```bash
 npm test
-# → 140 tests passing across 10 test suites
+# → 10 test suites
 ```
 
 ### Configuration
@@ -215,6 +215,7 @@ All via environment variables — no config files:
 | `PORT` | `7000` | TCP port |
 | `NODE_ID` | `node-<port>` | Identifier for logging |
 | `MAX_ENTRIES` | `10000` | Positive integer LRU cache capacity |
+| `MAX_BYTES` | unlimited | Optional positive integer limit on the combined UTF-8 bytes of stored keys and values per node |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 
 ```bash
@@ -339,7 +340,7 @@ Every choice is deliberate and explainable:
 |---|---|---|
 | **Protocol** | Text over raw TCP | Debuggable via telnet; protocol design is a learning goal |
 | **Routing** | Client-side (not proxy) | No single point of failure; mirrors Redis Cluster |
-| **Eviction unit** | Entry count (not bytes) | Simpler to reason about; sufficient for portfolio scope |
+| **Eviction limits** | Entry count and optional payload bytes | Evict least-recently-used entries until both limits hold. Reject a single oversized entry before evicting anything. |
 | **Hash function** | MD5 (for ring) | Available in Node.js stdlib; adequate distribution |
 | **Health check** | Client-side PING | Dramatically simpler than consensus; sufficient for demo |
 | **Virtual nodes** | 150 per physical node | Good distribution at 3 nodes; verified by test (CV=8.8%) |
@@ -348,6 +349,8 @@ Every choice is deliberate and explainable:
 | **Runtime deps** | Zero | "Built from scratch" means no hidden frameworks |
 
 ---
+
+The server option `maxBytes` overrides `MAX_BYTES`. `INFO` reports `used_bytes` and `max_bytes`. The budget excludes JavaScript object overhead, socket buffers and other process memory. A write that evicts several entries takes time proportional to the number evicted plus the bytes measured.
 
 ## Known Limitations (Documented, Not Hidden)
 
@@ -374,7 +377,7 @@ DistriCache/
 │       ├── hash-ring.js       # Consistent hashing with virtual nodes
 │       ├── connection-pool.js # Persistent TCP connection pooling
 │       └── health-checker.js  # PING-based failure detection state machine
-├── test/                      # 140 tests across 10 suites
+├── test/                      # Unit and integration tests
 │   ├── lru.test.js            # Linked list unit tests
 │   ├── parser.test.js         # Protocol parser tests
 │   ├── store.test.js          # Store + LRU + TTL tests
@@ -384,7 +387,8 @@ DistriCache/
 │   ├── integration.test.js    # 3-node cluster end-to-end tests
 │   └── health-checker.test.js # Failure detection state machine tests
 ├── benchmark/
-│   └── run.js                 # Throughput + latency measurement tool
+│   ├── run.js                 # Sequential throughput, latency and hit counts
+│   └── concurrent.js          # Concurrent three-node throughput
 ├── .github/workflows/
 │   └── ci.yml                 # GitHub Actions: test on push/PR
 ├── Dockerfile                 # node:20-alpine, production image
@@ -401,7 +405,6 @@ DistriCache/
 - **Replication**: Leader-follower for a subset of keys, demonstrating consistency/availability trade-offs
 - **Binary protocol**: Compare parsing performance against text protocol with real benchmarks
 - **Pub/Sub**: Channel-based message broadcasting, mirroring another Redis feature
-- **Pipelining**: Send multiple commands without waiting for each response, measuring concurrent throughput
 
 ---
 

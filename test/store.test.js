@@ -191,6 +191,35 @@ describe('Store', () => {
   // PHASE 2: LRU Eviction
   // ═════════════════════════════════════════════════════════════════════
 
+  describe('byte budget', () => {
+    test('growing a value evicts as many LRU entries as needed', () => {
+      const store = new Store({ maxBytes: 6 });
+      store.set('a', '1');
+      store.set('b', '2');
+      store.set('c', '3');
+      expect(store.usedBytes).toBe(6);
+      store.set('a', '🌍');
+      expect(store.stats.evictions).toBe(2);
+      expect(store.get('a')).toBe('🌍');
+      expect(store.usedBytes).toBe(5);
+      store.set('a', '');
+      expect(store.usedBytes).toBe(1);
+      store.del('a');
+      expect(store.usedBytes).toBe(0);
+    });
+
+    test('an oversized replacement preserves existing data and recency', () => {
+      const store = new Store({ maxBytes: 5 });
+      store.set('é', '1');
+      store.set('b', '2');
+      expect(() => store.set('é', '🌍')).toThrow(RangeError);
+      expect(store.usedBytes).toBe(5);
+      expect(store.stats.evictions).toBe(0);
+      expect(store.list.peekLast().key).toBe('é');
+      expect(store.get('é')).toBe('1');
+    });
+  });
+
   describe('LRU Eviction', () => {
     test('evicts the LRU entry when at capacity', () => {
       const store = new Store({ maxEntries: 3 });
@@ -373,6 +402,7 @@ describe('Store', () => {
 
         expect(store[method]('key', 60)).toBe(0);
         expect(store.stats.totalDels).toBe(0);
+        expect(store.usedBytes).toBe(0);
         expect(store.size()).toBe(0);
         expect(store.get('key')).toBeNull();
         expect(store.stats.expiredKeys).toBe(1);
