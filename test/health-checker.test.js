@@ -98,6 +98,29 @@ describe('HealthChecker — unit (no servers)', () => {
     expect(maxActive).toBe(1);
   });
 
+  test('waits for a complete PONG and rejects a truncated reply', async () => {
+    let truncate = false;
+    const server = net.createServer(socket => {
+      socket.once('data', () => {
+        if (truncate) return socket.end('+PONG');
+        socket.write('+PO');
+        setTimeout(() => socket.end('NG\r\n'), 20);
+      });
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const node = '127.0.0.1:' + server.address().port;
+    const checker = new HealthChecker([node], new ConsistentHashRing([node]));
+    try {
+      await checker._checkNode(node);
+      expect(checker.getNodeStatus(node)).toBe(NodeState.HEALTHY);
+      truncate = true;
+      await checker._checkNode(node);
+      expect(checker.getNodeStatus(node)).toBe(NodeState.SUSPECT);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   test('all nodes start as healthy', () => {
     const ring = new ConsistentHashRing(TEST_NODES);
     const checker = new HealthChecker(TEST_NODES, ring, HEALTH_OPTIONS);

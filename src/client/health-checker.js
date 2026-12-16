@@ -38,7 +38,13 @@ function pingNode(host, port, timeoutMs) {
     const timer = setTimeout(() => settle(false), timeoutMs);
 
     socket.connect(port, host, () => socket.write('PING\r\n'));
-    socket.on('data', (data) => settle(data.toString().startsWith('+PONG')));
+    const expected = '+PONG\r\n';
+    let reply = '';
+    socket.on('data', (data) => {
+      reply += data.toString();
+      if (!expected.startsWith(reply)) settle(false);
+      else if (reply === expected) settle(true);
+    });
     socket.on('error', () => settle(false));
     socket.on('close', () => settle(false));
   });
