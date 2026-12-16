@@ -24,6 +24,7 @@ function parseResponse(raw) {
 }
 
 function encodeToken(value) {
+  if (value === '') return '""';
   if (/[\r\n]/.test(value)) throw new Error('Command arguments cannot contain line breaks');
   return /[\s"\\]/.test(value)
     ? `"${value.replace(/(["\\])/g, '\\$1')}"`

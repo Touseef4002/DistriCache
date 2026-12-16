@@ -96,6 +96,13 @@ describe('Integration: 3-node cluster', () => {
     expect(value).toBe('hello world');
   });
 
+  test('distinguishes an empty string from a cache miss', async () => {
+    await client.set('empty-value', '');
+    expect(await client.get('empty-value')).toBe('');
+    expect(await client.del('empty-value')).toBe(1);
+    expect(await client.get('empty-value')).toBeNull();
+  });
+
   test('SET round-trips quoted keys, quotes, and backslashes', async () => {
     const key = 'key with spaces';
     const value = 'say "hello" \\ there';
