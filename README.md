@@ -248,6 +248,8 @@ client.getAllNodeStatuses();                     // â†’ Map { 'localhost:7000' â
 await client.close();
 ```
 
+The client allows 5 seconds to connect and 5 seconds per command to receive a reply. Set `connectTimeout` and `requestTimeout` in milliseconds in the constructor's second argument. If a command times out, the client closes that connection and rejects all pending commands on it. The next command opens a new connection. A timed-out write may already have reached the server.
+
 The client automatically:
 - **Routes keys** to the correct node via consistent hashing
 - **Pools TCP connections** (one per node, lazily created)

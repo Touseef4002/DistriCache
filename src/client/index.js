@@ -34,7 +34,7 @@ function encodeToken(value) {
 export class DistriCacheClient {
   /**
    * @param {string[]} nodes
-   * @param {{ virtualNodes?: number, connectTimeout?: number, healthCheck?: boolean, pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function }} [options]
+   * @param {{ virtualNodes?: number, connectTimeout?: number, requestTimeout?: number, healthCheck?: boolean, pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function }} [options]
    */
   constructor(nodes, options = {}) {
     if (!nodes || nodes.length === 0) {
@@ -42,7 +42,7 @@ export class DistriCacheClient {
     }
 
     this.ring = new ConsistentHashRing(nodes, options.virtualNodes);
-    this.pool = new ConnectionPool({ connectTimeout: options.connectTimeout });
+    this.pool = new ConnectionPool(options);
     this.nodes = [...nodes];
     this.healthChecker = null;
 

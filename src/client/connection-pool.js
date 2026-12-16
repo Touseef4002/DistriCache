@@ -9,7 +9,7 @@ function parseAddress(address) {
   };
 }
 
-function createConnection(host, port) {
+function createConnection(host, port, requestTimeout) {
   const socket = new net.Socket();
   let buffer = Buffer.alloc(0);
   let connected = false;
@@ -101,11 +101,17 @@ function createConnection(host, port) {
 
     /** @param {string} rawCommand @returns {Promise<string>} */
     send(rawCommand) {
+      let timer;
       return new Promise((resolve, reject) => {
         if (destroyed || !connected) return reject(new Error('Connection not available'));
+        timer = setTimeout(() => {
+          // Replies are ordered, so a late reply would misalign the entire queue.
+          destroyed = true;
+          socket.destroy(new Error(`Request to ${host}:${port} timed out`));
+        }, requestTimeout);
         pending.push({ resolve, reject });
         socket.write(rawCommand);
-      });
+      }).finally(() => clearTimeout(timer));
     },
 
     close() {
@@ -119,9 +125,13 @@ function createConnection(host, port) {
 }
 
 export class ConnectionPool {
-  /** @param {{ connectTimeout?: number }} [options] */
+  /** @param {{ connectTimeout?: number, requestTimeout?: number }} [options] */
   constructor(options = {}) {
     this.connectTimeout = options.connectTimeout ?? 5000;
+    this.requestTimeout = options.requestTimeout ?? 5000;
+    if (!Number.isInteger(this.requestTimeout) || this.requestTimeout < 1 || this.requestTimeout > 2147483647) {
+      throw new RangeError('requestTimeout must be an integer between 1 and 2147483647 ms');
+    }
     /** @type {Map<string, ReturnType<typeof createConnection>>} */
     this.connections = new Map();
     this.pendingConnections = new Map();
@@ -135,7 +145,7 @@ export class ConnectionPool {
     if (pending) return pending.promise;
 
     const { host, port } = parseAddress(nodeAddress);
-    const conn = createConnection(host, port);
+    const conn = createConnection(host, port, this.requestTimeout);
     const pendingConnection = { conn, promise: null };
     let timer;
     const connecting = (async () => {

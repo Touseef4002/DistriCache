@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { describe, test, expect } from '@jest/globals';
 import { ConnectionPool } from '../src/client/connection-pool.js';
-import { parseResponse } from '../src/client/index.js';
+import { DistriCacheClient, parseResponse } from '../src/client/index.js';
 
 function listen(server) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -36,6 +36,32 @@ describe('ConnectionPool', () => {
       expect(connections).toBe(1);
     } finally {
       await pool.close();
+      await close(server);
+    }
+  });
+
+  test('rejects queued requests on timeout and reconnects for the next command', async () => {
+    let connections = 0;
+    const server = net.createServer(socket => {
+      connections++;
+      if (connections === 1) socket.resume();
+      else socket.once('data', () => socket.write('+PONG\r\n'));
+    });
+    const port = await listen(server);
+    const client = new DistriCacheClient([`127.0.0.1:${port}`], {
+      healthCheck: false,
+      requestTimeout: 250,
+    });
+
+    try {
+      await Promise.all([
+        expect(client.get('first')).rejects.toThrow('timed out'),
+        expect(client.get('second')).rejects.toThrow('timed out'),
+      ]);
+      expect(await client.ping()).toBe('PONG');
+      expect(connections).toBe(2);
+    } finally {
+      await client.close();
       await close(server);
     }
   });
