@@ -155,6 +155,13 @@ describe('createParser', () => {
     ]);
   });
 
+  test('accepts a maximum-length command with a split line ending', () => {
+    const parser = createParser();
+    const value = 'x'.repeat(65536 - 'SET k '.length);
+    expect(parser.parse('SET k ' + value + '\r')).toEqual([]);
+    expect(parser.parse('\n')).toEqual([{ command: 'SET', args: ['k', value] }]);
+  });
+
   test('rejects commands larger than 64 Ki characters, complete or partial', () => {
     expect(() => createParser().parse(`${'x'.repeat(65537)}\r\n`)).toThrow('exceeds 64 Ki characters');
     expect(() => createParser().parse('x'.repeat(65537))).toThrow('exceeds 64 Ki characters');

@@ -27,7 +27,8 @@ export function createParser() {
       if (parsed) commands.push(parsed);
     }
 
-    if (buffer.length > MAX_COMMAND_LENGTH) throw new RangeError('command exceeds 64 Ki characters');
+    const partialLength = buffer.endsWith('\r') ? buffer.length - 1 : buffer.length;
+    if (partialLength > MAX_COMMAND_LENGTH) throw new RangeError('command exceeds 64 Ki characters');
 
     return commands;
   }
