@@ -116,6 +116,8 @@ export class DistriCacheClient {
             const result = parseResponse(reply);
             change.dirty = true;
             change.node = command === 'SET' || (command === 'EXPIRE' && result === 1) ? node : null;
+            // Delete stale fallback data, but count only keys visible in this outage.
+            if (command === 'DEL' && !current) return 0;
             return result;
           } finally {
             change.pending--;

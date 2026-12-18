@@ -135,11 +135,17 @@ describe('HealthChecker — unit (no servers)', () => {
       await client.set(keys[0], 'new');
       await expect(client.set(keys[0], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
       await expect(client.set(keys[2], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
-      await client.del(keys[1]);
+      fallback.store.set(keys[1], 'left over from an earlier outage');
+      expect(await client.get(keys[1])).toBeNull();
+      expect(await client.del(keys[1])).toBe(0);
+      expect(fallback.store.has(keys[1])).toBe(false);
       await expect(client.set(keys[2], 'overflow')).rejects.toThrow('Failover key limit');
       expect(fallback.store.has(keys[2])).toBe(false);
       await client.set(keys[0], 'new');
       expect(await client.get(keys[0])).toBe('new');
+      expect(await client.del(keys[0])).toBe(1);
+      expect(await client.del(keys[0])).toBe(0);
+      await client.set(keys[0], 'new');
       await new Promise(resolve => owner.server.listen(port, resolve));
       await waitForCondition(() => client.getNodeStatus(address) === NodeState.HEALTHY, 'owner restored');
       expect(await client.get(keys[0])).toBeNull();
