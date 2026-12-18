@@ -85,6 +85,29 @@ describe('ConnectionPool', () => {
     }
   });
 
+  test('preserves reply order across a deep pipeline and subsequent reuse', async () => {
+    const server = net.createServer(socket => {
+      let index = 0;
+      let input = '';
+      socket.on('data', chunk => {
+        const commands = (input + chunk).split('\r\n');
+        input = commands.pop();
+        socket.write(commands.map(() => ':' + index++ + '\r\n').join(''));
+      });
+    });
+    const port = await listen(server);
+    const pool = new ConnectionPool();
+    const ping = () => pool.send('127.0.0.1:' + port, 'PING\r\n');
+    try {
+      const replies = await Promise.all(Array.from({ length: 4096 }, ping));
+      expect(replies.map(parseResponse)).toEqual(Array.from({ length: 4096 }, (_, i) => i));
+      expect(parseResponse(await ping())).toBe(4096);
+    } finally {
+      await pool.close();
+      await close(server);
+    }
+  });
+
   test('removes a refused connection attempt from the pool', async () => {
     const reservation = net.createServer();
     const port = await listen(reservation);

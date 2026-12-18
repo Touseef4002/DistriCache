@@ -16,14 +16,28 @@ function createConnection(host, port, requestTimeout) {
   let destroyed = false;
 
   /** @type {Array<{resolve: Function, reject: Function, deadline: number}>} */
-  const pending = [];
+  let pending = [];
+  let head = 0;
   let timer;
+
+  function dequeue() {
+    const request = pending[head];
+    pending[head++] = undefined;
+    if (head === pending.length) {
+      pending.length = 0;
+      head = 0;
+    } else if (head >= 1024 && head * 2 >= pending.length) {
+      pending = pending.slice(head);
+      head = 0;
+    }
+    return request;
+  }
 
   // Replies are ordered and share one timeout, so the oldest request expires first.
   function checkDeadline() {
     timer = undefined;
     if (pending.length === 0 || destroyed) return;
-    const remaining = pending[0].deadline - performance.now();
+    const remaining = pending[head].deadline - performance.now();
     if (remaining > 0) {
       timer = setTimeout(checkDeadline, Math.ceil(remaining));
       return;
@@ -68,13 +82,13 @@ function createConnection(host, port, requestTimeout) {
   });
 
   socket.on('error', (err) => {
-    while (pending.length > 0) pending.shift().reject(err);
+    while (pending.length > 0) dequeue().reject(err);
   });
 
   socket.on('close', () => {
     clearTimeout(timer);
     connected = false;
-    while (pending.length > 0) pending.shift().reject(new Error('Connection closed'));
+    while (pending.length > 0) dequeue().reject(new Error('Connection closed'));
   });
 
   function drainBuffer() {
@@ -100,11 +114,11 @@ function createConnection(host, port, requestTimeout) {
           }
         }
       } else if (type !== '+' && type !== '-' && type !== ':') {
-        pending.shift().reject(new Error(`Unknown response type: ${type}`));
+        dequeue().reject(new Error(`Unknown response type: ${type}`));
         offset = end;
         continue;
       }
-      pending.shift().resolve(buffer.toString('utf8', offset, end));
+      dequeue().resolve(buffer.toString('utf8', offset, end));
       offset = end;
     }
     if (offset) buffer = buffer.subarray(offset);
