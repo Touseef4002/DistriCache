@@ -4,21 +4,20 @@ import { HealthChecker } from './health-checker.js';
 import { parsePositiveInteger } from '../positive-integer.js';
 
 /**
- * @param {string} raw
+ * @param {string|Buffer} raw
  * @returns {string|number|null}
  */
 function parseResponse(raw) {
-  const response = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-  const type = String.fromCharCode(response[0]);
+  const response = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
+  const type = response[0];
   switch (type) {
-    case '+': return response.toString('utf8', 1, response.length - 2);
-    case '-': throw new Error(response.toString('utf8', 1, response.length - 2));
-    case ':': return parseInt(response.toString('ascii', 1, response.length - 2), 10);
+    case '+': return response.slice(1, -2);
+    case '-': throw new Error(response.slice(1, -2));
+    case ':': return parseInt(response.slice(1, -2), 10);
     case '$': {
-      const headerEnd = response.indexOf('\r\n');
-      const length = parseInt(response.toString('ascii', 1, headerEnd), 10);
-      if (length === -1) return null;
-      return response.toString('utf8', headerEnd + 2, headerEnd + 2 + length);
+      // The pool already framed the reply using the UTF-8 byte length.
+      if (response === '$-1\r\n') return null;
+      return response.slice(response.indexOf('\r\n') + 2, -2);
     }
     default: throw new Error(`Unknown response type: ${type}`);
   }

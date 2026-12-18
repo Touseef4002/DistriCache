@@ -120,6 +120,24 @@ describe('ConnectionPool', () => {
     }
   });
 
+  test('decodes mixed pipelined replies across a partial bulk frame', async () => {
+    const server = net.createServer(socket => {
+      socket.once('data', () => {
+        socket.write('+OK\r\n$-1\r\n$0\r\n\r\n$6\r\n');
+        setTimeout(() => socket.write('🌍\r\n\r\n:1\r\n'), 10);
+      });
+    });
+    const port = await listen(server);
+    const pool = new ConnectionPool();
+    try {
+      const replies = await Promise.all(Array.from({ length: 5 }, () => pool.send('127.0.0.1:' + port, 'PING\r\n')));
+      expect(replies.map(parseResponse)).toEqual(['OK', null, '', '🌍\r\n', 1]);
+    } finally {
+      await pool.close();
+      await close(server);
+    }
+  });
+
   test('close() cancels an in-flight connection attempt', async () => {
     const server = net.createServer();
     const port = await listen(server);

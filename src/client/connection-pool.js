@@ -63,7 +63,7 @@ function createConnection(host, port, requestTimeout) {
   }
 
   socket.on('data', (data) => {
-    buffer = Buffer.concat([buffer, data]);
+    buffer = buffer.length ? Buffer.concat([buffer, data]) : data;
     drainBuffer();
   });
 
@@ -78,37 +78,36 @@ function createConnection(host, port, requestTimeout) {
   });
 
   function drainBuffer() {
-    while (pending.length > 0 && buffer.length > 0) {
-      const type = String.fromCharCode(buffer[0]);
-
-      if (type === '+' || type === '-' || type === ':') {
-        const end = buffer.indexOf('\r\n');
-        if (end === -1) return;
-
-        pending.shift().resolve(buffer.subarray(0, end + 2).toString('utf8'));
-        buffer = buffer.subarray(end + 2);
-      } else if (type === '$') {
-        const headerEnd = buffer.indexOf('\r\n');
-        if (headerEnd === -1) return;
-
-        const length = parseInt(buffer.toString('ascii', 1, headerEnd), 10);
-
-        if (length === -1) {
-          pending.shift().resolve(buffer.subarray(0, headerEnd + 2).toString('utf8'));
-          buffer = buffer.subarray(headerEnd + 2);
-        } else {
-          const totalNeeded = headerEnd + 2 + length + 2;
-          if (buffer.length < totalNeeded) return;
-
-          pending.shift().resolve(buffer.subarray(0, totalNeeded).toString('utf8'));
-          buffer = buffer.subarray(totalNeeded);
+    let offset = 0;
+    while (pending.length > 0 && offset < buffer.length) {
+      const headerEnd = buffer.indexOf('\r\n', offset);
+      if (headerEnd === -1) break;
+      const type = String.fromCharCode(buffer[offset]);
+      let end = headerEnd + 2;
+      if (type === '$') {
+        const header = buffer.toString('utf8', offset + 1, headerEnd);
+        const length = Number(header);
+        if (!/^(?:-1|\d+)$/.test(header) || !Number.isSafeInteger(length)) {
+          socket.destroy(new Error('Invalid bulk response length'));
+          return;
         }
-      } else {
+        if (length !== -1) {
+          end += length + 2;
+          if (end > buffer.length) break;
+          if (buffer[end - 2] !== 13 || buffer[end - 1] !== 10) {
+            socket.destroy(new Error('Invalid bulk response terminator'));
+            return;
+          }
+        }
+      } else if (type !== '+' && type !== '-' && type !== ':') {
         pending.shift().reject(new Error(`Unknown response type: ${type}`));
-        const end = buffer.indexOf('\r\n');
-        buffer = end !== -1 ? buffer.subarray(end + 2) : Buffer.alloc(0);
+        offset = end;
+        continue;
       }
+      pending.shift().resolve(buffer.toString('utf8', offset, end));
+      offset = end;
     }
+    if (offset) buffer = buffer.subarray(offset);
   }
 
   return {
