@@ -129,13 +129,16 @@ describe('HealthChecker — unit (no servers)', () => {
     }
     for (const key of keys) owner.store.set(key, 'old');
     await new Promise(resolve => owner.server.close(resolve));
-    const client = new DistriCacheClient(nodes, { pingInterval: 50, failureThreshold: 1 });
+    const client = new DistriCacheClient(nodes, { pingInterval: 50, failureThreshold: 1, maxFailoverKeys: 2 });
     try {
       await waitForCondition(() => client.getNodeStatus(address) === NodeState.DOWN, 'owner down');
       await client.set(keys[0], 'new');
       await expect(client.set(keys[0], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
       await expect(client.set(keys[2], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
       await client.del(keys[1]);
+      await expect(client.set(keys[2], 'overflow')).rejects.toThrow('Failover key limit');
+      expect(fallback.store.has(keys[2])).toBe(false);
+      await client.set(keys[0], 'new');
       expect(await client.get(keys[0])).toBe('new');
       await new Promise(resolve => owner.server.listen(port, resolve));
       await waitForCondition(() => client.getNodeStatus(address) === NodeState.HEALTHY, 'owner restored');

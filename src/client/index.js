@@ -35,7 +35,7 @@ function encodeToken(value) {
 export class DistriCacheClient {
   /**
    * @param {string[]} nodes
-   * @param {{ virtualNodes?: number, connectTimeout?: number, requestTimeout?: number, healthCheck?: boolean, pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function }} [options]
+   * @param {{ virtualNodes?: number, connectTimeout?: number, requestTimeout?: number, maxFailoverKeys?: number, healthCheck?: boolean, pingInterval?: number, pingTimeout?: number, failureThreshold?: number, onStateChange?: Function }} [options]
    */
   constructor(nodes, options = {}) {
     if (!nodes || nodes.length === 0) {
@@ -46,6 +46,8 @@ export class DistriCacheClient {
     this.pool = new ConnectionPool(options);
     this.nodes = [...nodes];
     this.failoverWrites = new Map();
+    this.maxFailoverKeys = parsePositiveInteger(options.maxFailoverKeys ?? 10000);
+    if (!this.maxFailoverKeys) throw new RangeError('maxFailoverKeys must be a positive safe integer');
     this.healthChecker = null;
 
     if (options.healthCheck !== false) {
@@ -94,6 +96,9 @@ export class DistriCacheClient {
           if (!writes) {
             writes = new Map();
             this.failoverWrites.set(owner, writes);
+          }
+          if (!writes.has(key) && writes.size >= this.maxFailoverKeys) {
+            throw new Error(`Failover key limit reached for ${owner}`);
           }
           const change = writes.get(key) ?? { node: null, pending: 0, dirty: false };
           writes.set(key, change);

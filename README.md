@@ -289,7 +289,7 @@ The client uses a **3-state health checker** that monitors each node via periodi
 
 When a node goes **DOWN**, its keys remap clockwise. The client treats fallback reads as misses until it writes the key during that outage. Before restoring the owner, the client deletes keys it changed during failover. A failed cleanup keeps the node out of rotation until a later probe succeeds. The application can refill misses from its source of truth.
 
-Each client tracks one record per changed key until recovery. This policy depends on the writing client staying alive through recovery. Independent clients can still have different views of node health and cached data.
+Each client tracks up to `maxFailoverKeys` distinct changed keys per unavailable owner (default 10,000). At capacity it rejects writes to additional keys before sending them. Updates to tracked keys continue. This preserves the invalidations needed for recovery. The writing client must stay alive through recovery. Independent clients can have different views of node health and cached data.
 
 ---
 
