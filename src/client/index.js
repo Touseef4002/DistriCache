@@ -65,11 +65,20 @@ export class DistriCacheClient {
   async _invalidateOwner(owner) {
     const writes = this.failoverWrites.get(owner);
     if (!writes) return;
-    for (const key of writes.keys()) {
-      if (!this.failoverWrites.has(owner)) return;
-      parseResponse(await this.pool.send(owner, `DEL ${encodeToken(key)}\r\n`));
-      writes.delete(key);
+    const keys = [...writes.keys()];
+    for (let i = 0; i < keys.length; i += 64) {
+      if (this.failoverWrites.get(owner) !== writes) return;
+      const batch = keys.slice(i, i + 64);
+      const results = await Promise.allSettled(batch.map(async key => {
+        const change = writes.get(key);
+        if (!change || change.pending) return;
+        parseResponse(await this.pool.send(owner, `DEL ${encodeToken(key)}\r\n`));
+        if (writes.get(key) === change && !change.pending) writes.delete(key);
+      }));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
+    if (writes.size) throw new Error('Failover writes still pending');
     this.failoverWrites.delete(owner);
   }
 

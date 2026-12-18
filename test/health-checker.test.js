@@ -157,6 +157,32 @@ describe('HealthChecker — unit (no servers)', () => {
     }
   });
 
+  test('pipelines bounded recovery batches and retries only unfinished keys', async () => {
+    const client = new DistriCacheClient(['owner:7000'], { healthCheck: false });
+    const writes = new Map();
+    for (let i = 0; i < 130; i++) writes.set('key' + i, { dirty: true, pending: 0 });
+    client.failoverWrites.set('owner:7000', writes);
+    let active = 0;
+    let peak = 0;
+    let calls = 0;
+    client.pool.send = async () => {
+      const call = ++calls;
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (call === 2) throw new Error('interrupted');
+      return ':1\r\n';
+    };
+    await expect(client._invalidateOwner('owner:7000')).rejects.toThrow('interrupted');
+    expect(peak).toBe(64);
+    expect(writes.has('key1')).toBe(true);
+    expect(writes.size).toBe(67);
+    await client._invalidateOwner('owner:7000');
+    expect(calls).toBe(131);
+    expect(client.failoverWrites.size).toBe(0);
+    await client.close();
+  });
+
   test('keeps the owner offline when recovery cleanup fails', async () => {
     const server = createCacheServer({ port: 0, logLevel: 'error' });
     await server.start();
