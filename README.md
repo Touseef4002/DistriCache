@@ -325,7 +325,7 @@ node benchmark/run.js --ops 50000  # More operations
 
 ### Concurrent throughput
 
-Run `node benchmark/concurrent.js` for three local server workers and eight client workers, each with 128 requests in flight. Each phase warms up for 400 ms and measures seven seconds by default. The benchmark verifies cache hits and acknowledged overwrites separately across 4,096 preloaded keys with 15-byte values. Throughput includes time to drain outstanding requests.
+Run `node benchmark/concurrent.js` for three local server workers and eight client workers, each with 128 requests in flight. Each phase warms up for 400 ms and measures seven seconds by default. The benchmark verifies cache hits and acknowledged overwrites separately across 4,096 preloaded keys with 15-byte values. Throughput includes time to drain outstanding requests. The benchmark merges client histograms for each phase to report p95 and p99 request latency in milliseconds. These are the times within which 95% and 99% of verified operations completed.
 
 ```bash
 node benchmark/concurrent.js --clients 8 --depth 128 --seconds 2

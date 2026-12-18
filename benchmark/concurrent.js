@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHistogram } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -16,17 +17,18 @@ async function runClient({ nodes, id, depth }) {
   await Promise.all(nodes.map(node => client.ping(node)));
   parentPort.on('message', async ({ op, start, duration }) => {
     await delay(Math.max(0, start - performance.now()));
-    let count = 0;
+    const latency = createHistogram();
     async function sendRequests() {
       do {
         const i = cursor++ % keys.length;
+        const sent = process.hrtime.bigint();
         if (op === 'GET') assert.equal(await client.get(keys[i]), values[i]);
         else assert.equal(await client.set(keys[i], values[i]), 'OK');
-        count++;
+        latency.record(process.hrtime.bigint() - sent);
       } while (performance.now() < start + duration);
     }
     await Promise.all(Array.from({ length: depth }, sendRequests));
-    parentPort.postMessage({ count, end: performance.now() });
+    parentPort.postMessage({ latency, end: performance.now() });
   });
   parentPort.postMessage('ready');
 }
@@ -75,8 +77,13 @@ async function main() {
         const results = await Promise.all(responses);
         if (duration === 400) continue; // Warm up each phase.
         const elapsed = Math.max(...results.map(result => result.end)) - start;
-        const count = results.reduce((sum, result) => sum + result.count, 0);
-        console.log(`${op}: ${Math.round(count * 1000 / elapsed)} ops/sec (${count} verified)`);
+        const latency = createHistogram();
+        for (const result of results) latency.add(result.latency);
+        assert.equal(latency.exceeds, 0);
+        assert.ok(latency.count >= clients * depth);
+        const rate = Math.round(latency.count * 1000 / elapsed);
+        const ms = p => (latency.percentile(p) / 1e6).toFixed(3);
+        console.log(`${op}: ${rate} ops/sec (${latency.count} verified), p95=${ms(95)}ms p99=${ms(99)}ms`);
       }
     }
   } finally {
