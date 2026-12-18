@@ -115,7 +115,7 @@ describe('HealthChecker — unit (no servers)', () => {
 
   test('invalidates changed keys before rejoining a node that retained its data', async () => {
     const owner = createCacheServer({ port: 0, logLevel: 'error' });
-    const fallback = createCacheServer({ port: 0, logLevel: 'error' });
+    const fallback = createCacheServer({ port: 0, logLevel: 'error', maxBytes: 64 });
     await owner.start();
     await fallback.start();
     const port = owner.server.address().port;
@@ -133,6 +133,8 @@ describe('HealthChecker — unit (no servers)', () => {
     try {
       await waitForCondition(() => client.getNodeStatus(address) === NodeState.DOWN, 'owner down');
       await client.set(keys[0], 'new');
+      await expect(client.set(keys[0], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
+      await expect(client.set(keys[2], 'x'.repeat(65))).rejects.toThrow('MAX_BYTES');
       await client.del(keys[1]);
       expect(await client.get(keys[0])).toBe('new');
       await new Promise(resolve => owner.server.listen(port, resolve));

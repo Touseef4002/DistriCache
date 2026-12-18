@@ -95,12 +95,27 @@ export class DistriCacheClient {
             writes = new Map();
             this.failoverWrites.set(owner, writes);
           }
-          // Reserve invalidation before sending, even if the reply is lost.
-          const change = { node: null };
+          const change = writes.get(key) ?? { node: null, pending: 0, dirty: false };
           writes.set(key, change);
-          const result = parseResponse(await this.pool.send(node, request));
-          if (command === 'SET' || (command === 'EXPIRE' && result === 1)) change.node = node;
-          return result;
+          change.pending++;
+          try {
+            let reply;
+            try {
+              reply = await this.pool.send(node, request);
+            } catch (err) {
+              // A lost reply leaves the write outcome unknown.
+              change.dirty = true;
+              change.node = null;
+              throw err;
+            }
+            const result = parseResponse(reply);
+            change.dirty = true;
+            change.node = command === 'SET' || (command === 'EXPIRE' && result === 1) ? node : null;
+            return result;
+          } finally {
+            change.pending--;
+            if (!change.pending && !change.dirty && writes.get(key) === change) writes.delete(key);
+          }
         }
       }
     }
