@@ -15,8 +15,22 @@ function createConnection(host, port, requestTimeout) {
   let connected = false;
   let destroyed = false;
 
-  /** @type {Array<{resolve: Function, reject: Function}>} */
+  /** @type {Array<{resolve: Function, reject: Function, deadline: number}>} */
   const pending = [];
+  let timer;
+
+  // Replies are ordered and share one timeout, so the oldest request expires first.
+  function checkDeadline() {
+    timer = undefined;
+    if (pending.length === 0 || destroyed) return;
+    const remaining = pending[0].deadline - performance.now();
+    if (remaining > 0) {
+      timer = setTimeout(checkDeadline, Math.ceil(remaining));
+      return;
+    }
+    destroyed = true;
+    socket.destroy(new Error(`Request to ${host}:${port} timed out`));
+  }
 
   function connect() {
     return new Promise((resolve, reject) => {
@@ -58,6 +72,7 @@ function createConnection(host, port, requestTimeout) {
   });
 
   socket.on('close', () => {
+    clearTimeout(timer);
     connected = false;
     while (pending.length > 0) pending.shift().reject(new Error('Connection closed'));
   });
@@ -101,17 +116,12 @@ function createConnection(host, port, requestTimeout) {
 
     /** @param {string} rawCommand @returns {Promise<string>} */
     send(rawCommand) {
-      let timer;
       return new Promise((resolve, reject) => {
         if (destroyed || !connected) return reject(new Error('Connection not available'));
-        timer = setTimeout(() => {
-          // Replies are ordered, so a late reply would misalign the entire queue.
-          destroyed = true;
-          socket.destroy(new Error(`Request to ${host}:${port} timed out`));
-        }, requestTimeout);
-        pending.push({ resolve, reject });
+        pending.push({ resolve, reject, deadline: performance.now() + requestTimeout });
+        timer ??= setTimeout(checkDeadline, requestTimeout);
         socket.write(rawCommand);
-      }).finally(() => clearTimeout(timer));
+      });
     },
 
     close() {

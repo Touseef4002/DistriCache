@@ -66,6 +66,25 @@ describe('ConnectionPool', () => {
     }
   });
 
+  test('a completed request cannot time out a later one on the same socket', async () => {
+    const server = net.createServer(socket => {
+      socket.once('data', () => socket.write('+PONG\r\n'));
+    });
+    const port = await listen(server);
+    const node = '127.0.0.1:' + port;
+    const pool = new ConnectionPool({ requestTimeout: 300 });
+    try {
+      expect(await pool.send(node, 'PING\r\n')).toBe('+PONG\r\n');
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const start = performance.now();
+      await expect(pool.send(node, 'PING\r\n')).rejects.toThrow('timed out');
+      expect(performance.now() - start).toBeGreaterThanOrEqual(290);
+    } finally {
+      await pool.close();
+      await close(server);
+    }
+  });
+
   test('removes a refused connection attempt from the pool', async () => {
     const reservation = net.createServer();
     const port = await listen(reservation);
